@@ -2,13 +2,18 @@ import asyncio
 import os
 from pyrogram import Client
 from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PhoneCodeExpired
-from core.config import API_ID, API_HASH, SESSIONS_DIR
+from core.config import API_ID, API_HASH, SESSIONS_DIR, DAILY_AUTH_LIMIT
+from core import store
 from core.devices import random_device, save_device
 from core.logger import get_logger
 
 log = get_logger(__name__)
 
 async def add_account():
+    store.init_db()
+    if store.logins_today() >= DAILY_AUTH_LIMIT:
+        print(f"⛔ Daily login limit reached ({DAILY_AUTH_LIMIT}). Try again tomorrow.")
+        return
     phone = input("Phone number (with country code, e.g. +380XXXXXXXXX): ").strip()
 
     session_path = os.path.join(SESSIONS_DIR, phone)
@@ -61,6 +66,8 @@ async def add_account():
     os.rename(f"{session_path}.session", f"{new_base}.session")
     save_device(new_base, device)
 
+    store.add_account(new_name)
+    store.record_login(new_name)
     log.info(f"Account saved: {new_name}.session")
     print(f"\n✅ Account added: {new_name}")
 

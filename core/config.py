@@ -31,6 +31,7 @@ def _parse_schedule_hours(raw: str) -> list[int]:
 SCHEDULE_HOURS = _parse_schedule_hours(os.getenv("SCHEDULE_HOURS", "7,10,13,16,20,23,1,3,5,6"))
 STALE_CONVERT_DAYS = int(os.getenv("STALE_CONVERT_DAYS", "60"))
 DAILY_KEEP_DAYS = int(os.getenv("DAILY_KEEP_DAYS", "90"))
+DAILY_AUTH_LIMIT = int(os.getenv("DAILY_AUTH_LIMIT", "5"))
 
 DATA_DIR = "data"
 SESSIONS_DIR = os.path.join(DATA_DIR, "sessions")

@@ -32,11 +32,12 @@ def init_db():
             )
         """)
         for col in ("last_converted TEXT", "invalid_reason TEXT", "manually_converted INTEGER", "cooldown_until TEXT",
-                    "known_auths TEXT", "sec_flags TEXT", "profile TEXT", "last_audit TEXT"):
+                    "known_auths TEXT", "sec_flags TEXT", "profile TEXT", "last_audit TEXT", "auth_details TEXT"):
             try:
                 conn.execute(f"ALTER TABLE accounts ADD COLUMN {col}")
             except sqlite3.OperationalError:
                 pass
+        conn.execute("CREATE TABLE IF NOT EXISTS auth_events (ts TEXT, session_name TEXT)")
         existing = {row[0] for row in conn.execute("SELECT session_name FROM accounts")}
 
     new_rows = []
@@ -106,6 +107,19 @@ def bump_invalid(name: str, reason: str = ""):
             "UPDATE accounts SET invalid_count = invalid_count + 1, invalid_reason = ? WHERE session_name = ?",
             (reason, name),
         )
+
+
+def record_login(name: str):
+    with _conn() as conn:
+        conn.execute("INSERT INTO auth_events (ts, session_name) VALUES (?, ?)", (_now(), name))
+
+
+def logins_today() -> int:
+    today = datetime.now().strftime("%Y-%m-%d")
+    with _conn() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM auth_events WHERE substr(ts, 1, 10) = ?", (today,)
+        ).fetchone()[0]
 
 
 def mark_reauth(name: str):
@@ -230,9 +244,15 @@ def get_security(name: str) -> dict:
     }
 
 
-def save_security(name: str, known_auths: list | None, flags: dict, profile: dict, audited: bool):
+def save_security(name: str, known_auths: list | None, flags: dict, profile: dict, audited: bool,
+                  auth_details: dict | None = None):
     add_account(name)
     with _conn() as conn:
+        if auth_details is not None:
+            conn.execute(
+                "UPDATE accounts SET auth_details = ? WHERE session_name = ?",
+                (json.dumps(auth_details, ensure_ascii=False), name),
+            )
         conn.execute(
             "UPDATE accounts SET known_auths = ?, sec_flags = ?, profile = ? WHERE session_name = ?",
             (json.dumps(known_auths), json.dumps(flags, ensure_ascii=False),
@@ -242,6 +262,14 @@ def save_security(name: str, known_auths: list | None, flags: dict, profile: dic
             conn.execute(
                 "UPDATE accounts SET last_audit = ? WHERE session_name = ?", (_now(), name)
             )
+
+
+def get_auth_details() -> dict[str, dict]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT session_name, auth_details FROM accounts WHERE auth_details IS NOT NULL"
+        ).fetchall()
+    return {name: json.loads(raw) for name, raw in rows}
 
 
 def mark_audit_attempt(name: str):

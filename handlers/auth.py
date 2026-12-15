@@ -5,7 +5,7 @@ from pyrogram import Client, filters
 from pyrogram.types import Message, CallbackQuery
 from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PhoneCodeExpired, PasswordHashInvalid
 from core.bot import bot, owner_filter
-from core.config import API_ID, API_HASH, SESSIONS_DIR, OWNER_ID
+from core.config import API_ID, API_HASH, SESSIONS_DIR, OWNER_ID, DAILY_AUTH_LIMIT
 from core.logger import get_logger
 from handlers.common import pending_auth, pending_note, CANCEL_MARKUP, set_backup_task, move_session_files
 from core.devices import random_device, save_device
@@ -41,6 +41,16 @@ async def start_code_request(
     extra_state: dict | None = None,
 ) -> bool:
     session_path = os.path.join(SESSIONS_DIR, phone)
+
+    done_today = store.logins_today()
+    if done_today >= DAILY_AUTH_LIMIT:
+        await cleanup_pending(OWNER_ID)
+        await message.reply(
+            f"⛔ Daily login limit reached: {done_today}/{DAILY_AUTH_LIMIT} accounts logged in today.\n"
+            "Many logins from one server in a day look suspicious to Telegram — try again tomorrow.\n"
+            "The limit is DAILY_AUTH_LIMIT in .env."
+        )
+        return False
 
     try:
         device = random_device()
@@ -181,9 +191,11 @@ async def finish_auth(message: Message, auth_client: Client, state: dict):
     else:
         store.add_account(new_name)
 
+    store.record_login(new_name)
     del pending_auth[OWNER_ID]
-    log.info(f"Account added via bot: {new_name}")
+    log.info(f"Account added via bot: {new_name} ({store.logins_today()}/{DAILY_AUTH_LIMIT} today)")
     ttl_line = f"\n🗓 Inactivity TTL: {ttl_days}d" if ttl_days else "\n⚠️ TTL not set"
-    await message.reply(f"✅ Account added: `{new_name}`{ttl_line}\n⏳ Backup in 3 minutes...")
+    limit_line = f"\n📊 Logins today: {store.logins_today()}/{DAILY_AUTH_LIMIT}"
+    await message.reply(f"✅ Account added: `{new_name}`{ttl_line}{limit_line}\n⏳ Backup in 3 minutes...")
 
     set_backup_task(asyncio.create_task(schedule_backup_after_add()))

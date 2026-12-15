@@ -1,5 +1,6 @@
 import asyncio
 import html
+import io
 import json
 import os
 from datetime import datetime
@@ -7,9 +8,10 @@ from pyrogram import Client, filters
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from core.config import OWNER_ID
 from core.bot import bot, owner_filter, send_html_notification
-from core.config import LOGS_DIR, SCHEDULE_HOURS, BATCH_STATE_FILE, STALE_CONVERT_DAYS, DAILY_DIR
+from core.config import LOGS_DIR, SCHEDULE_HOURS, BATCH_STATE_FILE, STALE_CONVERT_DAYS, DAILY_DIR, SESSIONS_DIR, ARCHIVE_DIR
 from core.state import read_state
-from services.watcher import get_batch_for_hour, run_session, _session_lock
+from services.watcher import get_all_sessions, get_batch_for_hour, run_session, _session_lock
+from services.security import build_sessions_report
 from handlers.invalid import get_invalid_names
 from core import store
 
@@ -70,7 +72,10 @@ async def status_cmd(client: Client, message: Message):
             InlineKeyboardButton("⏰ Stale", callback_data="status_stale"),
             InlineKeyboardButton("▶️ Run", callback_data="status_run"),
         ],
-        [InlineKeyboardButton("📋 Batches", callback_data="status_batches")],
+        [
+            InlineKeyboardButton("📋 Batches", callback_data="status_batches"),
+            InlineKeyboardButton("📱 Sessions", callback_data="status_sessions"),
+        ],
     ])
 
     await message.reply("\n".join(lines), reply_markup=markup)
@@ -86,6 +91,19 @@ async def status_batches_callback(client: Client, callback: CallbackQuery):
     rows = [buttons[i:i+5] for i in range(0, len(buttons), 5)]
     rows.append([InlineKeyboardButton("❌ Close", callback_data="close_msg")])
     await callback.message.reply("Which hour to show?", reply_markup=InlineKeyboardMarkup(rows))
+
+
+@bot.on_callback_query(filters.regex(r'^status_sessions$') & owner_filter)
+async def status_sessions_callback(client: Client, callback: CallbackQuery):
+    await callback.answer()
+    accounts = [(n, "active") for n, _ in sorted(get_all_sessions(SESSIONS_DIR))]
+    accounts += [(n, "archive") for n, _ in sorted(get_all_sessions(ARCHIVE_DIR))]
+    if not accounts:
+        await callback.message.reply("No accounts.", reply_markup=_CLOSE_MARKUP)
+        return
+    doc = io.BytesIO(build_sessions_report(accounts).encode("utf-8"))
+    doc.name = f"sessions_{datetime.now().strftime('%Y-%m-%d')}.txt"
+    await callback.message.reply_document(doc, caption=f"📱 Sessions — {len(accounts)} account(s)")
 
 
 @bot.on_callback_query(filters.regex(r'^status_batch:') & owner_filter)

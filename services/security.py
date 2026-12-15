@@ -211,6 +211,7 @@ async def run(client: Client, name: str, me, full: bool):
             r.add("✅ 2FA reset request is gone", loud=False)
         flags["reset_pending"] = bool(pwd.pending_reset_date)
 
+    auth_details = None
     auths = await _step(name, "authorizations", client.invoke(GetAuthorizations()))
     if auths is not None:
         others = [a for a in auths.authorizations if not a.current]
@@ -226,6 +227,18 @@ async def run(client: Client, name: str, me, full: bool):
                     r.button(f"🚫 Terminate {a.device_model}"[:60], f"sec_kill:{key}:{a.hash}")
         known = [a.hash for a in others]
         flags["other_sessions"] = len(others)
+        auth_details = {
+            "checked": datetime.now().isoformat(timespec="minutes"),
+            "sessions": [
+                {
+                    "device": a.device_model, "platform": f"{a.platform} {a.system_version}".strip(),
+                    "app": f"{a.app_name} {a.app_version}".strip(), "official": bool(a.official_app),
+                    "place": ", ".join(x for x in (a.country, a.region) if x), "ip": a.ip,
+                    "created": a.date_created, "active": a.date_active,
+                }
+                for a in sorted(others, key=lambda x: x.date_active or 0, reverse=True)
+            ],
+        }
 
     current = {
         "name": " ".join(x for x in (me.first_name, me.last_name) if x),
@@ -278,7 +291,7 @@ async def run(client: Client, name: str, me, full: bool):
     if r.items and not await _send_report(name, r):
         log.error(f"[{name}] security report not delivered, state kept for the next check")
         return
-    store.save_security(name, known, flags, profile, audited=full)
+    store.save_security(name, known, flags, profile, audited=full, auth_details=auth_details)
 
 
 async def _send_report(name: str, r: _Report) -> bool:
@@ -297,6 +310,33 @@ async def _send_report(name: str, r: _Report) -> bool:
         if not await send_html_notification(chunk, silent=silent, reply_markup=markup if last else None):
             return False
     return True
+
+
+def _day(unix: int | None) -> str:
+    return datetime.fromtimestamp(unix).strftime("%Y-%m-%d %H:%M") if unix else "?"
+
+
+def build_sessions_report(accounts: list[tuple[str, str]]) -> str:
+    details = store.get_auth_details()
+    out = [f"TSW sessions report — {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+           "Sessions other than TSW itself, most recently active first.", ""]
+    for name, folder in accounts:
+        phone, display = name.split("_", 1) if "_" in name else (name, "")
+        out.append(f"+{phone}  {display}  [{folder}]")
+        d = details.get(name)
+        if not d:
+            out.append("   no data yet (appears after the next check)")
+        elif not d["sessions"]:
+            out.append(f"   only TSW is logged in (checked {d['checked'].replace('T', ' ')})")
+        else:
+            for s in d["sessions"]:
+                app = s["app"] + ("" if s["official"] else " (unofficial)")
+                out.append(f"   • {s['device']} · {s['platform']} · {app}")
+                out.append(f"     last active {_day(s['active'])} · logged in {_day(s['created'])} · "
+                           f"{s['place'] or '?'} {s['ip'] or ''}".rstrip())
+            out.append(f"   (checked {d['checked'].replace('T', ' ')})")
+        out.append("")
+    return "\n".join(out)
 
 
 def info_lines(name: str) -> list[str]:
