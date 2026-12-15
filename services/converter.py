@@ -6,7 +6,7 @@ from typing import Optional
 from telethon import TelegramClient
 from opentele.td import TDesktop
 from opentele.api import UseCurrentSession
-from config import SESSIONS_DIR, API_ID, API_HASH, TDATA_DIR, TEMP_DIR
+from core.config import SESSIONS_DIR, API_ID, API_HASH, TDATA_DIR, TEMP_DIR
 
 def pyrogram_to_telethon(pyrogram_path: str, telethon_path: str):
     conn = sqlite3.connect(f"{pyrogram_path}.session")

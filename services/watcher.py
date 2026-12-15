@@ -5,20 +5,22 @@ import os
 import shutil
 import random
 from datetime import datetime
-from pyrogram import Client
 from pyrogram.errors import AuthKeyUnregistered, UserDeactivated, FloodWait, SessionRevoked
 from pyrogram.raw.functions.account import UpdateStatus
 from pyrogram.raw.functions.updates import GetState
 from pyrogram.raw.functions.contacts import GetStatuses, GetContacts
 from pyrogram.raw.functions.messages import GetPinnedDialogs
-from config import API_ID, API_HASH, SESSIONS_DIR, INVALID_DIR, SCHEDULE_HOURS, BATCH_STATE_FILE, DAILY_DIR
-from bot import send_notification, send_html_notification, update_status_pin
-from logger import get_logger
-from devices import DEVICE_EXT, load_device
-import store
+from core.config import SESSIONS_DIR, ARCHIVE_DIR, INVALID_DIR, SCHEDULE_HOURS, BATCH_STATE_FILE, DAILY_DIR
+from core.bot import send_notification, send_html_notification, update_status_pin
+from core.logger import get_logger
+from core.devices import DEVICE_EXT
+from core import store
+from services import security
+from services.tg import account_lock, make_client
 
 log = get_logger(__name__)
 _session_lock = asyncio.Lock()
+ARCHIVE_PER_BATCH = 2
 
 def move_to_invalid(name: str, session_path: str, reason: str = ""):
     dest = os.path.join(INVALID_DIR, f"{name}_invalid")
@@ -30,12 +32,14 @@ def move_to_invalid(name: str, session_path: str, reason: str = ""):
     log.info(f"[{name}] Moved to invalid/ reason={reason!r}")
 
 
-def get_all_sessions() -> list:
+def get_all_sessions(base: str = SESSIONS_DIR) -> list:
     sessions = []
-    for f in os.listdir(SESSIONS_DIR):
+    if not os.path.isdir(base):
+        return sessions
+    for f in os.listdir(base):
         if f.endswith(".session"):
             name = f.replace(".session", "")
-            path = os.path.join(SESSIONS_DIR, name)
+            path = os.path.join(base, name)
             sessions.append((name, path))
     return sessions
 
@@ -125,9 +129,8 @@ def _update_batch_state(hour: int):
     with open(BATCH_STATE_FILE, "w") as f:
         json.dump(state, f)
 
-async def check_account(name: str, session_path: str, _retry: bool = True) -> list[str]:
-    device = load_device(session_path)
-    client = Client(session_path, api_id=API_ID, api_hash=API_HASH, **device)
+async def check_account(name: str, session_path: str, _retry: bool = True, archived: bool = False) -> list[str]:
+    client = make_client(session_path)
     unread_blocks: list[str] = []
     disconnected = False
 
@@ -152,6 +155,17 @@ async def check_account(name: str, session_path: str, _retry: bool = True) -> li
 
         me = await client.get_me()
         log.info(f"[{name}] Account alive: {me.first_name}")
+
+        full_audit = archived or store.audit_due(name, security.AUDIT_INTERVAL)
+        try:
+            await security.run(client, name, me, full=full_audit)
+        except (AuthKeyUnregistered, SessionRevoked, UserDeactivated, FloodWait):
+            raise
+        except Exception as e:
+            log.error(f"[{name}] Security check failed: {e}")
+
+        if archived:
+            return []
 
         async def _collect_dialogs():
             result = []
@@ -192,7 +206,7 @@ async def check_account(name: str, session_path: str, _retry: bool = True) -> li
             await client.disconnect()
             disconnected = True
             await asyncio.sleep(60)
-            return await check_account(name, session_path, _retry=False)
+            return await check_account(name, session_path, _retry=False, archived=archived)
         reason = type(e).__name__
         log.error(f"[{name}] Session invalid ({reason}), confirmed on retry")
         move_to_invalid(name, session_path, reason=reason)
@@ -208,7 +222,7 @@ async def check_account(name: str, session_path: str, _retry: bool = True) -> li
         disconnected = True
         if _retry:
             log.info(f"[{name}] Retrying after FloodWait")
-            return await check_account(name, session_path, _retry=False)
+            return await check_account(name, session_path, _retry=False, archived=archived)
     except Exception as e:
         log.error(f"[{name}] Unknown error: {e}")
         await send_notification(f"⚠️ [{name}] Unknown error: {e}")
@@ -222,6 +236,19 @@ async def check_account(name: str, session_path: str, _retry: bool = True) -> li
         log.info(f"[{name}] Disconnected")
 
     return unread_blocks
+
+async def _check_archived():
+    due = [
+        (n, p) for n, p in get_all_sessions(ARCHIVE_DIR)
+        if not store.is_in_cooldown(n) and store.audit_due(n, security.AUDIT_INTERVAL)
+    ][:ARCHIVE_PER_BATCH]
+    for name, path in due:
+        await asyncio.sleep(_random_delay())
+        log.info(f"[{name}] Archived account weekly check")
+        store.mark_audit_attempt(name)
+        async with account_lock(name):
+            await check_account(name, path, archived=True)
+
 
 async def run_session(hour: int = None):
     if _session_lock.locked():
@@ -239,6 +266,9 @@ async def run_session(hour: int = None):
 
         if not sessions:
             log.warning("No sessions found for this batch.")
+            if hour is not None:
+                await _check_archived()
+                _update_batch_state(hour)
             return
 
         label = f"hour {hour}" if hour is not None else "all accounts"
@@ -249,7 +279,8 @@ async def run_session(hour: int = None):
         checked = []
         for i, (name, path) in enumerate(sessions):
             check_time = datetime.now().strftime("%H:%M")
-            unread_blocks = await check_account(name, path)
+            async with account_lock(name):
+                unread_blocks = await check_account(name, path)
             checked.append((name, check_time))
             if unread_blocks:
                 all_unread.append((name, unread_blocks))
@@ -288,6 +319,7 @@ async def run_session(hour: int = None):
             await update_status_pin(pin_text)
 
         if hour is not None:
+            await _check_archived()
             _update_batch_state(hour)
 
         log.info("Session completed")

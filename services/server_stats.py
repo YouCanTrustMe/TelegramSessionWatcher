@@ -1,10 +1,10 @@
 """
-server_stats.py — read-only server load snapshot.
+services/server_stats.py — read-only server load snapshot.
 
 Can be used standalone:
-    python server_stats.py
+    python -m services.server_stats
 Or imported:
-    import server_stats
+    from services import server_stats
     print(server_stats.format_report())
 """
 
@@ -96,11 +96,11 @@ def format_report() -> str:
 
     lines = [
         f"Server load  (uptime {up})",
-        f"",
+        "",
         f"CPU   {bar(cpu)} {cpu}%",
         f"RAM   {bar(mem['percent'])} {mem['percent']}%  ({mem['used_mb']}/{mem['total_mb']} MB)",
         f"Disk  {bar(dsk['percent'])} {dsk['percent']}%  ({dsk['used_gb']}/{dsk['total_gb']} GB)",
-        f"",
+        "",
         f"Load avg  {l1} / {l5} / {l15}  (1m/5m/15m)",
     ]
     return "\n".join(lines)

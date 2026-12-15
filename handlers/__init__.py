@@ -6,3 +6,4 @@ from handlers import convert
 from handlers import misc
 from handlers import invalid
 from handlers import unknown
+from handlers import security

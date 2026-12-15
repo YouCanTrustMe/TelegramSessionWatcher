@@ -2,9 +2,9 @@ import asyncio
 import os
 from pyrogram import Client
 from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PhoneCodeExpired
-from config import API_ID, API_HASH, SESSIONS_DIR
-from devices import random_device, save_device
-from logger import get_logger
+from core.config import API_ID, API_HASH, SESSIONS_DIR
+from core.devices import random_device, save_device
+from core.logger import get_logger
 
 log = get_logger(__name__)
 

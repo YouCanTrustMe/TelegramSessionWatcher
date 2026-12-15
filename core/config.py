@@ -1,7 +1,8 @@
 from dotenv import load_dotenv
 import os
 
-load_dotenv()
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 _missing = [k for k in ("API_ID", "API_HASH", "BOT_TOKEN", "OWNER_ID") if not os.getenv(k)]
 if _missing:
@@ -31,7 +32,6 @@ SCHEDULE_HOURS = _parse_schedule_hours(os.getenv("SCHEDULE_HOURS", "7,10,13,16,2
 STALE_CONVERT_DAYS = int(os.getenv("STALE_CONVERT_DAYS", "60"))
 DAILY_KEEP_DAYS = int(os.getenv("DAILY_KEEP_DAYS", "90"))
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = "data"
 SESSIONS_DIR = os.path.join(DATA_DIR, "sessions")
 ARCHIVE_DIR = os.path.join(DATA_DIR, "archive")

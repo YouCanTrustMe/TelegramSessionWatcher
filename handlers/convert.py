@@ -1,9 +1,9 @@
 import os
 from pyrogram.types import Message
-from converter import convert_to_tdata
-from config import SESSIONS_DIR, ARCHIVE_DIR
-from logger import get_logger
-import store
+from services.converter import convert_to_tdata
+from core.config import SESSIONS_DIR, ARCHIVE_DIR
+from core.logger import get_logger
+from core import store
 
 log = get_logger(__name__)
 

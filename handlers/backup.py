@@ -7,9 +7,9 @@ from datetime import datetime
 import pyzipper
 from pyrogram import Client, filters
 from pyrogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
-from bot import bot, owner_filter
-from config import OWNER_ID, BACKUP_PASSWORD, DATA_DIR, BASE_DIR, SESSIONS_DIR, ARCHIVE_DIR, INVALID_DIR, BACKUP_COUNTS_FILE
-from logger import get_logger
+from core.bot import bot, owner_filter
+from core.config import OWNER_ID, BACKUP_PASSWORD, DATA_DIR, BASE_DIR, SESSIONS_DIR, ARCHIVE_DIR, INVALID_DIR, BACKUP_COUNTS_FILE
+from core.logger import get_logger
 
 log = get_logger(__name__)
 
@@ -103,16 +103,16 @@ async def do_backup() -> None:
 
     folder_stats, file_list, total_files = await asyncio.to_thread(_build_zip_sync, zip_path)
 
-    lines = [f"**📁 Folders:**"]
+    lines = ["**📁 Folders:**"]
     for path, count in folder_stats:
         lines.append(f"• `{path}/` — `{count}`")
     if file_list:
-        lines.append(f"\n**📄 Files:**")
+        lines.append("\n**📄 Files:**")
         for path in file_list:
             lines.append(f"• `{path}`")
     lines.append(f"\n🗂 **Total:** `{total_files}` file(s)")
 
-    lines.append(f"\n**📊 Sessions vs last backup:**")
+    lines.append("\n**📊 Sessions vs last backup:**")
     lines.append(_fmt_diff("Active", curr_counts["sessions"], prev_counts.get("sessions") if prev_counts else None))
     lines.append(_fmt_diff("Archive", curr_counts["archive"], prev_counts.get("archive") if prev_counts else None))
     lines.append(_fmt_diff("Invalid", curr_counts["invalid"], prev_counts.get("invalid") if prev_counts else None))
@@ -127,7 +127,7 @@ async def do_backup() -> None:
         await sent.reply(details, disable_notification=True)
         log.info("Backup created and sent")
         _save_counts(curr_counts)
-        from state import write_backup_state
+        from core.state import write_backup_state
         write_backup_state(datetime.now().strftime("%Y-%m-%d %H:%M"))
     finally:
         if os.path.exists(zip_path):

@@ -1,7 +1,7 @@
 import logging
 import os
 from datetime import datetime
-from config import LOGS_DIR
+from core.config import LOGS_DIR
 
 
 class DailyFileHandler(logging.Handler):

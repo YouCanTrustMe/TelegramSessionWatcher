@@ -5,13 +5,13 @@ import os
 from datetime import datetime
 from pyrogram import Client, filters
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
-from config import OWNER_ID
-from bot import bot, owner_filter, send_html_notification
-from config import LOGS_DIR, SCHEDULE_HOURS, BATCH_STATE_FILE, STALE_CONVERT_DAYS, DAILY_DIR
-from state import read_state
-from watcher import get_batch_for_hour, run_session, _session_lock
+from core.config import OWNER_ID
+from core.bot import bot, owner_filter, send_html_notification
+from core.config import LOGS_DIR, SCHEDULE_HOURS, BATCH_STATE_FILE, STALE_CONVERT_DAYS, DAILY_DIR
+from core.state import read_state
+from services.watcher import get_batch_for_hour, run_session, _session_lock
 from handlers.invalid import get_invalid_names
-import store
+from core import store
 
 
 @bot.on_message(filters.pinned_message & filters.chat(OWNER_ID))
@@ -343,7 +343,7 @@ async def cooldown_cmd(client: Client, message: Message):
 @bot.on_message(filters.command("load") & owner_filter)
 async def stats_cmd(client: Client, message: Message):
     try:
-        import server_stats
+        from services import server_stats
         report = await asyncio.to_thread(server_stats.format_report)
         await message.reply(f"```\n{report}\n```")
     except Exception as e:

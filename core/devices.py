@@ -1,5 +1,4 @@
 import json
-import os
 import random
 
 DEVICE_EXT = ".device.json"

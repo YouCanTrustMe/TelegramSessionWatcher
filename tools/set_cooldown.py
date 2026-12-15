@@ -6,14 +6,14 @@ server/IP, to let existing accounts "rest" before they connect from the new
 location. Accounts added later via /add are NOT affected (they get no record).
 
 Usage:
-    python set_cooldown.py            # default 48 hours
-    python set_cooldown.py 72         # custom hours
+    python -m tools.set_cooldown            # default 48 hours
+    python -m tools.set_cooldown 72         # custom hours
 """
 import sys
 from datetime import datetime, timedelta
 
-from store import init_db, set_cooldown
-from watcher import get_all_sessions
+from core.store import init_db, set_cooldown
+from services.watcher import get_all_sessions
 
 
 def main():

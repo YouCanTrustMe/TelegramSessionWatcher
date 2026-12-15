@@ -5,17 +5,19 @@ from datetime import datetime
 from pyrogram import Client, filters
 from pyrogram.errors import AuthKeyUnregistered, UserDeactivated
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
-from bot import bot, owner_filter
-from config import API_ID, API_HASH, SESSIONS_DIR, ARCHIVE_DIR, OWNER_ID
-from converter import convert_to_tdata
-from logger import get_logger
+from core.bot import bot, owner_filter
+from core.config import SESSIONS_DIR, ARCHIVE_DIR, OWNER_ID
+from services.converter import convert_to_tdata
+from core.logger import get_logger
 from handlers.common import (
     get_session_names, build_pagination, cb_encode, cb_decode,
-    move_session_files, pending_note, PAGE_SIZE, CANCEL_MARKUP,
+    move_session_files, pending_note, PAGE_SIZE,
 )
 from handlers.invalid import get_invalid_names
-from devices import load_device
-import store
+from core.devices import load_device
+from services.security import info_lines as security_info_lines
+from services.tg import open_account
+from core import store
 
 log = get_logger(__name__)
 
@@ -319,14 +321,13 @@ async def do_info(session_name: str) -> str:
 
     session_no_ext = os.path.join(base_dir, clean_name)
     device = load_device(session_no_ext)
-    client = Client(session_no_ext, api_id=API_ID, api_hash=API_HASH, **device)
 
     full_name = username = phone = "—"
     account_status = "⚠️ unknown"
 
     try:
-        await client.connect()
-        me = await client.get_me()
+        async with open_account(clean_name) as client:
+            me = await client.get_me()
         first = me.first_name or ""
         last = me.last_name or ""
         full_name = f"{first} {last}".strip() or "—"
@@ -337,11 +338,6 @@ async def do_info(session_name: str) -> str:
         account_status = "🔴 invalid session" if isinstance(e, AuthKeyUnregistered) else "🔴 deactivated"
     except Exception as e:
         account_status = f"⚠️ error: {e}"
-    finally:
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
 
     def _fmt_dt(val: str) -> str:
         return val.replace("T", " ") if val else ""
@@ -363,6 +359,7 @@ async def do_info(session_name: str) -> str:
             meta_lines.append(f"Converted: `{_fmt_dt(meta['last_converted'])}`")
         if meta["notes"]:
             meta_lines.append(f"Notes: {meta['notes']}")
+        meta_lines.extend(security_info_lines(clean_name))
         if meta_lines:
             meta_block = "\n" + "\n".join(meta_lines)
 

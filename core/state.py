@@ -1,6 +1,6 @@
 import os
 from typing import Optional
-from config import SCHEDULER_STATE_FILE
+from core.config import SCHEDULER_STATE_FILE
 
 
 def read_state() -> tuple[Optional[str], Optional[str]]:

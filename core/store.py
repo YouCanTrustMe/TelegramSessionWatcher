@@ -1,8 +1,9 @@
+import json
 import os
 import sqlite3
 from datetime import datetime, timedelta
 from typing import Optional
-from config import DATA_DIR, SESSIONS_DIR, ARCHIVE_DIR
+from core.config import DATA_DIR, SESSIONS_DIR, ARCHIVE_DIR
 
 DB_PATH = os.path.join(DATA_DIR, "accounts.db")
 
@@ -30,7 +31,8 @@ def init_db():
                 last_converted TEXT
             )
         """)
-        for col in ("last_converted TEXT", "invalid_reason TEXT", "manually_converted INTEGER", "cooldown_until TEXT"):
+        for col in ("last_converted TEXT", "invalid_reason TEXT", "manually_converted INTEGER", "cooldown_until TEXT",
+                    "known_auths TEXT", "sec_flags TEXT", "profile TEXT", "last_audit TEXT"):
             try:
                 conn.execute(f"ALTER TABLE accounts ADD COLUMN {col}")
             except sqlite3.OperationalError:
@@ -205,3 +207,49 @@ def get_stale_accounts(days: int) -> list[dict]:
         {"session_name": r[0], "added_at": r[1], "last_converted": r[2]}
         for r in rows
     ]
+
+
+def get_security(name: str) -> dict:
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT known_auths, sec_flags, profile, last_audit FROM accounts WHERE session_name = ?",
+            (name,),
+        ).fetchone()
+    row = row or (None, None, None, None)
+    last_audit = None
+    if row[3]:
+        try:
+            last_audit = datetime.fromisoformat(row[3])
+        except ValueError:
+            pass
+    return {
+        "known_auths": json.loads(row[0]) if row[0] else None,
+        "flags": json.loads(row[1]) if row[1] else {},
+        "profile": json.loads(row[2]) if row[2] else {},
+        "last_audit": last_audit,
+    }
+
+
+def save_security(name: str, known_auths: list | None, flags: dict, profile: dict, audited: bool):
+    add_account(name)
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE accounts SET known_auths = ?, sec_flags = ?, profile = ? WHERE session_name = ?",
+            (json.dumps(known_auths), json.dumps(flags, ensure_ascii=False),
+             json.dumps(profile, ensure_ascii=False), name),
+        )
+        if audited:
+            conn.execute(
+                "UPDATE accounts SET last_audit = ? WHERE session_name = ?", (_now(), name)
+            )
+
+
+def mark_audit_attempt(name: str):
+    add_account(name)
+    with _conn() as conn:
+        conn.execute("UPDATE accounts SET last_audit = ? WHERE session_name = ?", (_now(), name))
+
+
+def audit_due(name: str, interval: timedelta) -> bool:
+    last = get_security(name)["last_audit"]
+    return last is None or datetime.now() - last >= interval

@@ -4,32 +4,15 @@ import asyncio
 from pyrogram import Client, filters
 from pyrogram.types import Message, CallbackQuery
 from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PhoneCodeExpired, PasswordHashInvalid
-from bot import bot, owner_filter
-from config import API_ID, API_HASH, SESSIONS_DIR, OWNER_ID
-from logger import get_logger
+from core.bot import bot, owner_filter
+from core.config import API_ID, API_HASH, SESSIONS_DIR, OWNER_ID
+from core.logger import get_logger
 from handlers.common import pending_auth, pending_note, CANCEL_MARKUP, set_backup_task, move_session_files
-from devices import random_device, save_device
-import store
+from core.devices import random_device, save_device
+from core import store
+from services.security import apply_account_ttl
 
 log = get_logger(__name__)
-
-_TTL_DAYS_CANDIDATES = (730, 548, 365)
-
-
-async def apply_account_ttl(client: Client) -> int | None:
-    from pyrogram.raw.functions.account import SetAccountTTL
-    from pyrogram.raw.types import AccountDaysTTL
-
-    for days in _TTL_DAYS_CANDIDATES:
-        try:
-            await client.invoke(SetAccountTTL(ttl=AccountDaysTTL(days=days)))
-            log.info(f"Account self-destruct TTL set to {days} days")
-            return days
-        except Exception as e:
-            log.warning(f"SetAccountTTL({days}) rejected: {e}")
-    log.error("Could not set account TTL — all candidates rejected")
-    return None
-
 
 async def cleanup_pending(user_id: int):
     state = pending_auth.pop(user_id, None)
@@ -171,7 +154,11 @@ async def finish_auth(message: Message, auth_client: Client, state: dict):
     last = me.last_name or ""
     full_name = f"{first}{last}".strip()
 
-    ttl_days = await apply_account_ttl(auth_client)
+    try:
+        ttl_days = await apply_account_ttl(auth_client)
+    except Exception as e:
+        log.warning(f"Account TTL not set during auth: {e}")
+        ttl_days = None
 
     await auth_client.disconnect()
 

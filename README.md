@@ -76,7 +76,7 @@ python main.py
 Alternatively, add accounts from the command line (without the bot running):
 
 ```bash
-python auth.py
+python -m tools.auth
 ```
 
 ## Bot commands

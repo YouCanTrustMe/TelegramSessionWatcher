@@ -4,8 +4,8 @@ import hashlib
 from typing import Optional
 import asyncio
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from config import SESSIONS_DIR, ARCHIVE_DIR
-from devices import DEVICE_EXT
+from core.config import SESSIONS_DIR, ARCHIVE_DIR
+from core.devices import DEVICE_EXT
 
 PAGE_SIZE = 10
 
