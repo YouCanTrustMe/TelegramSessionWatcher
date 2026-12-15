@@ -197,8 +197,13 @@ async def restore_confirm_callback(client: Client, callback: CallbackQuery):
         return
     _pending_restore.pop(OWNER_ID, None)
     await callback.answer()
-    await callback.message.edit_text("Restoring backup...")
-    await _do_restore(callback.message, msg_id)
+    from services.watcher import _session_lock
+    if _session_lock.locked():
+        await callback.message.edit_text("⏳ Waiting for the current account check to finish...")
+    from services.tg import restore_guard
+    async with _session_lock, restore_guard():
+        await callback.message.edit_text("Restoring backup...")
+        await _do_restore(callback.message, msg_id)
 
 
 async def _do_restore(status_message: Message, source_msg_id: int):

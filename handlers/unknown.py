@@ -3,7 +3,7 @@ from pyrogram.types import Message
 from core.bot import bot, owner_filter
 
 KNOWN_COMMANDS = {
-    "add", "backup", "exit", "list", "load", "log", "restore", "status",
+    "add", "backup", "cooldown", "exit", "list", "load", "log", "restore", "status",
 }
 
 

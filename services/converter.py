@@ -7,6 +7,7 @@ from telethon import TelegramClient
 from opentele.td import TDesktop
 from opentele.api import UseCurrentSession
 from core.config import SESSIONS_DIR, API_ID, API_HASH, TDATA_DIR, TEMP_DIR
+from core.devices import load_device
 
 def pyrogram_to_telethon(pyrogram_path: str, telethon_path: str):
     conn = sqlite3.connect(f"{pyrogram_path}.session")
@@ -102,7 +103,10 @@ async def convert_to_tdata(session_name: str, source_dir: str = None) -> Optiona
     output_path = os.path.join(TDATA_DIR, session_name)
     os.makedirs(output_path, exist_ok=True)
 
-    client = TelegramClient(telethon_path, API_ID, API_HASH)
+    device = load_device(session_path)
+    if device.get("lang_code"):
+        device["system_lang_code"] = device["lang_code"]
+    client = TelegramClient(telethon_path, API_ID, API_HASH, **device)
 
     try:
         await client.connect()

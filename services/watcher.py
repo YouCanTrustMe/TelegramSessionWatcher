@@ -182,7 +182,10 @@ async def check_account(name: str, session_path: str, _retry: bool = True, archi
             ):
                 first = dialog.chat.first_name or ""
                 last = dialog.chat.last_name or ""
-                chat_name = f"{first} {last}".strip() or dialog.chat.title or "Unknown"
+                chat_name = (
+                    f"{first} {last}".strip() or dialog.chat.title
+                    or (f"@{dialog.chat.username}" if dialog.chat.username else f"Deleted account (id {dialog.chat.id})")
+                )
                 log.info(f"[{name}] Unread from: {chat_name}")
                 preview = _format_preview(dialog.top_message)
                 extra = dialog.unread_messages_count - 1
@@ -265,7 +268,7 @@ async def run_session(hour: int = None):
         sessions = active
 
         if not sessions:
-            log.warning("No sessions found for this batch.")
+            log.info("No sessions found for this batch.")
             if hour is not None:
                 await _check_archived()
                 _update_batch_state(hour)
