@@ -3,7 +3,7 @@ import glob
 import time
 from datetime import datetime
 from pyrogram import Client, filters
-from pyrogram.errors import AuthKeyUnregistered, UserDeactivated
+from pyrogram.errors import AuthKeyUnregistered, UserDeactivated, UserDeactivatedBan
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from core.bot import bot, owner_filter
 from core.config import SESSIONS_DIR, ARCHIVE_DIR, OWNER_ID
@@ -334,7 +334,7 @@ async def do_info(session_name: str) -> str:
         username = f"@{me.username}" if me.username else "—"
         phone = f"+{me.phone_number}" if me.phone_number else "—"
         account_status = "🟢 active"
-    except (AuthKeyUnregistered, UserDeactivated) as e:
+    except (AuthKeyUnregistered, UserDeactivated, UserDeactivatedBan) as e:
         account_status = "🔴 invalid session" if isinstance(e, AuthKeyUnregistered) else "🔴 deactivated"
     except Exception as e:
         account_status = f"⚠️ error: {e}"

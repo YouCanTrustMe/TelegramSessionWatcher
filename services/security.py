@@ -2,7 +2,7 @@ import hashlib
 import html
 from datetime import datetime, timedelta
 from pyrogram import Client
-from pyrogram.errors import AuthKeyUnregistered, SessionRevoked, UserDeactivated, FloodWait
+from pyrogram.errors import AuthKeyUnregistered, SessionRevoked, UserDeactivated, UserDeactivatedBan, FloodWait
 from pyrogram.raw import types as rt
 from pyrogram.raw.functions.account import (
     GetAuthorizations, GetPassword, GetPrivacy, SetPrivacy, GetAccountTTL, SetAccountTTL,
@@ -36,7 +36,7 @@ PRIVACY_TARGET = (
     ("Group invites", rt.InputPrivacyKeyChatInvite, "all"),
 )
 
-_PASSTHROUGH = (AuthKeyUnregistered, SessionRevoked, UserDeactivated, FloodWait)
+_PASSTHROUGH = (AuthKeyUnregistered, SessionRevoked, UserDeactivated, UserDeactivatedBan, FloodWait)
 
 
 class _Report:
@@ -51,6 +51,9 @@ class _Report:
 
     def button(self, text: str, data: str):
         self.buttons.append([{"text": text, "callback_data": data}])
+
+
+DORMANT_DAYS = 30
 
 
 def _title(name: str) -> str:
@@ -94,7 +97,7 @@ def _format_auth(a) -> str:
         f"📱 {html.escape(a.device_model)} · {html.escape(a.platform)} {html.escape(a.system_version)}".rstrip(),
         f"💬 {html.escape(app)}",
         f"🌍 {html.escape(place or '?')} · {html.escape(a.ip or '?')}",
-        f"🕒 logged in {_ts(a.date_created)}",
+        f"🕒 last active {_ts(a.date_active)} · logged in {_ts(a.date_created)}",
     ]
     if a.password_pending:
         lines.append("🚨 <b>Waiting for the 2FA password — they already have the login code!</b>")
@@ -220,11 +223,24 @@ async def run(client: Client, name: str, me, full: bool):
                 r.add(f"ℹ️ Other active sessions besides TSW: {len(others)}", loud=False)
                 for a in others:
                     r.add(_format_auth(a), loud=False)
-        else:
+        prev_details = store.get_account_auth_details(name)
+        prev_active = {s.get("hash"): s.get("active") for s in prev_details.get("sessions", [])}
+        prev_checked = datetime.fromisoformat(prev_details["checked"]).timestamp() if prev_details else 0
+        if known is not None:
             for a in others:
                 if a.hash not in known:
                     r.add(f"🚨 <b>New login to the account</b>\n{_format_auth(a)}")
                     r.button(f"🚫 Terminate {a.device_model}"[:60], f"sec_kill:{key}:{a.hash}")
+                    continue
+                prev = prev_active.get(a.hash)
+                if (prev and a.date_active and a.date_active > prev
+                        and prev_checked - prev >= DORMANT_DAYS * 86400):
+                    idle = (a.date_active - prev) // 86400
+                    r.add(f"⚠️ <b>Dormant session became active</b> after {idle} days\n{_format_auth(a)}")
+                    r.button(f"🚫 Terminate {a.device_model}"[:60], f"sec_kill:{key}:{a.hash}")
+        moved = [a for a in others if prev_active.get(a.hash) != a.date_active]
+        for a in moved:
+            log.info(f"[{name}] session {a.device_model} ({a.country}) last active {_ts(a.date_active)}")
         known = [a.hash for a in others]
         flags["other_sessions"] = len(others)
         auth_details = {
@@ -234,7 +250,7 @@ async def run(client: Client, name: str, me, full: bool):
                     "device": a.device_model, "platform": f"{a.platform} {a.system_version}".strip(),
                     "app": f"{a.app_name} {a.app_version}".strip(), "official": bool(a.official_app),
                     "place": ", ".join(x for x in (a.country, a.region) if x), "ip": a.ip,
-                    "created": a.date_created, "active": a.date_active,
+                    "created": a.date_created, "active": a.date_active, "hash": a.hash,
                 }
                 for a in sorted(others, key=lambda x: x.date_active or 0, reverse=True)
             ],
@@ -292,6 +308,9 @@ async def run(client: Client, name: str, me, full: bool):
         log.error(f"[{name}] security report not delivered, state kept for the next check")
         return
     store.save_security(name, known, flags, profile, audited=full, auth_details=auth_details)
+    if auth_details:
+        store.log_auth_activity(name, [s for s in auth_details["sessions"]
+                                       if prev_active.get(s["hash"]) != s["active"]])
 
 
 async def _send_report(name: str, r: _Report) -> bool:
@@ -334,9 +353,30 @@ def build_sessions_report(accounts: list[tuple[str, str]]) -> str:
                 out.append(f"   • {s['device']} · {s['platform']} · {app}")
                 out.append(f"     last active {_day(s['active'])} · logged in {_day(s['created'])} · "
                            f"{s['place'] or '?'} {s['ip'] or ''}".rstrip())
+                history = store.get_auth_activity(name, s["hash"]) if s.get("hash") else []
+                if len(history) > 1:
+                    out.append("     seen active: " + ", ".join(_day(t) for t in history))
             out.append(f"   (checked {d['checked'].replace('T', ' ')})")
         out.append("")
     return "\n".join(out)
+
+
+def last_known_state(name: str) -> str:
+    sec = store.get_security(name)
+    f = sec["flags"]
+    details = store.get_account_auth_details(name)
+    acc = store.get_account(name) or {}
+    lines = []
+    if details:
+        lines.append(f"Last OK check: {details['checked'].replace('T', ' ')}")
+    if acc.get("last_unread"):
+        lines.append(f"Last unread: {str(acc['last_unread']).replace('T', ' ')[:16]}")
+    marks = [label for k, label in (("frozen", "frozen"), ("restricted", "restricted"),
+                                    ("scam", "scam"), ("fake", "fake")) if f.get(k)]
+    if f:
+        lines.append("Before that: " + (", ".join(marks) if marks else "no Telegram restrictions seen")
+                     + f", other sessions: {f.get('other_sessions', '?')}")
+    return "\n".join(lines)
 
 
 def info_lines(name: str) -> list[str]:

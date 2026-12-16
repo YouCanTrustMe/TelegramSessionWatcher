@@ -5,7 +5,7 @@ import os
 import shutil
 import random
 from datetime import datetime
-from pyrogram.errors import AuthKeyUnregistered, UserDeactivated, FloodWait, SessionRevoked
+from pyrogram.errors import AuthKeyUnregistered, UserDeactivated, UserDeactivatedBan, FloodWait, SessionRevoked
 from pyrogram.raw.functions.account import UpdateStatus
 from pyrogram.raw.functions.updates import GetState
 from pyrogram.raw.functions.contacts import GetStatuses, GetContacts
@@ -30,6 +30,14 @@ def move_to_invalid(name: str, session_path: str, reason: str = ""):
             shutil.move(src, f"{dest}{ext}")
     store.bump_invalid(name, reason=reason)
     log.info(f"[{name}] Moved to invalid/ reason={reason!r}")
+
+
+def _last_known_state(name: str) -> str:
+    try:
+        return security.last_known_state(name)
+    except Exception as e:
+        log.warning(f"[{name}] Could not read last known state: {e}")
+        return ""
 
 
 def get_all_sessions(base: str = SESSIONS_DIR) -> list:
@@ -159,7 +167,7 @@ async def check_account(name: str, session_path: str, _retry: bool = True, archi
         full_audit = archived or store.audit_due(name, security.AUDIT_INTERVAL)
         try:
             await security.run(client, name, me, full=full_audit)
-        except (AuthKeyUnregistered, SessionRevoked, UserDeactivated, FloodWait):
+        except (AuthKeyUnregistered, SessionRevoked, UserDeactivated, UserDeactivatedBan, FloodWait):
             raise
         except Exception as e:
             log.error(f"[{name}] Security check failed: {e}")
@@ -212,12 +220,18 @@ async def check_account(name: str, session_path: str, _retry: bool = True, archi
             return await check_account(name, session_path, _retry=False, archived=archived)
         reason = type(e).__name__
         log.error(f"[{name}] Session invalid ({reason}), confirmed on retry")
+        context = _last_known_state(name)
         move_to_invalid(name, session_path, reason=reason)
-        await send_notification(f"🚫 [{name}] Session invalid — moved to invalid. Use /reauth to re-login.")
-    except UserDeactivated:
-        log.error(f"[{name}] Account deactivated")
-        move_to_invalid(name, session_path, reason="UserDeactivated")
-        await send_notification(f"❌ [{name}] Account deactivated by Telegram — moved to invalid.")
+        await send_notification(f"🚫 [{name}] Session invalid ({reason}) — moved to invalid. "
+                                f"Re-login from /list → Invalid.\n{context}".rstrip())
+    except (UserDeactivated, UserDeactivatedBan) as e:
+        reason = type(e).__name__
+        log.error(f"[{name}] Account deactivated ({reason})")
+        context = _last_known_state(name)
+        move_to_invalid(name, session_path, reason=reason)
+        what = ("Account BANNED by Telegram" if reason == "UserDeactivatedBan"
+                else "Account deleted by Telegram (usually a ban; Telegram gives no reason)")
+        await send_notification(f"❌ [{name}] {what} — moved to invalid.\n{context}".rstrip())
     except FloodWait as e:
         log.warning(f"[{name}] FloodWait: waiting {e.value}s")
         await asyncio.sleep(e.value)

@@ -38,6 +38,11 @@ def init_db():
             except sqlite3.OperationalError:
                 pass
         conn.execute("CREATE TABLE IF NOT EXISTS auth_events (ts TEXT, session_name TEXT)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS auth_activity "
+            "(session_name TEXT, auth_hash INTEGER, device TEXT, place TEXT, ip TEXT, active INTEGER, seen TEXT)"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS auth_activity_idx ON auth_activity (session_name, auth_hash)")
         existing = {row[0] for row in conn.execute("SELECT session_name FROM accounts")}
 
     new_rows = []
@@ -112,6 +117,24 @@ def bump_invalid(name: str, reason: str = ""):
 def record_login(name: str):
     with _conn() as conn:
         conn.execute("INSERT INTO auth_events (ts, session_name) VALUES (?, ?)", (_now(), name))
+
+
+def log_auth_activity(name: str, rows: list[dict]):
+    with _conn() as conn:
+        conn.executemany(
+            "INSERT INTO auth_activity (session_name, auth_hash, device, place, ip, active, seen) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(name, r["hash"], r["device"], r["place"], r["ip"], r["active"], _now()) for r in rows],
+        )
+
+
+def get_auth_activity(name: str, auth_hash: int, limit: int = 5) -> list[int]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT active FROM auth_activity WHERE session_name = ? AND auth_hash = ? "
+            "ORDER BY active DESC LIMIT ?", (name, auth_hash, limit),
+        ).fetchall()
+    return [r[0] for r in rows]
 
 
 def logins_today() -> int:
@@ -264,9 +287,17 @@ def save_security(name: str, known_auths: list | None, flags: dict, profile: dic
             )
 
 
+def get_account_auth_details(name: str) -> dict:
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT auth_details FROM accounts WHERE session_name = ?", (name,)
+        ).fetchone()
+    return json.loads(row[0]) if row and row[0] else {}
+
+
 def rename_account(old: str, new: str):
     with _conn() as conn:
-        for table in ("accounts", "auth_events"):
+        for table in ("accounts", "auth_events", "auth_activity"):
             conn.execute(f"UPDATE {table} SET session_name = ? WHERE session_name = ?", (new, old))
 
 
