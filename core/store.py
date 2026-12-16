@@ -264,6 +264,12 @@ def save_security(name: str, known_auths: list | None, flags: dict, profile: dic
             )
 
 
+def rename_account(old: str, new: str):
+    with _conn() as conn:
+        for table in ("accounts", "auth_events"):
+            conn.execute(f"UPDATE {table} SET session_name = ? WHERE session_name = ?", (new, old))
+
+
 def get_auth_details() -> dict[str, dict]:
     with _conn() as conn:
         rows = conn.execute(

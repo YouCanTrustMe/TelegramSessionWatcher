@@ -2,10 +2,11 @@ import asyncio
 import os
 from pyrogram import Client
 from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PhoneCodeExpired
-from core.config import API_ID, API_HASH, SESSIONS_DIR, DAILY_AUTH_LIMIT
+from core.config import API_ID, API_HASH, SESSIONS_DIR, TEMP_DIR, DAILY_AUTH_LIMIT
 from core import store
 from core.devices import random_device, save_device
 from core.logger import get_logger
+from services.tg import CODE_VIA, normalize_phone, build_session_name, find_by_phone
 
 log = get_logger(__name__)
 
@@ -14,9 +15,16 @@ async def add_account():
     if store.logins_today() >= DAILY_AUTH_LIMIT:
         print(f"⛔ Daily login limit reached ({DAILY_AUTH_LIMIT}). Try again tomorrow.")
         return
-    phone = input("Phone number (with country code, e.g. +380XXXXXXXXX): ").strip()
+    phone = normalize_phone(input("Phone number (with country code, e.g. +380XXXXXXXXX): "))
+    if not phone:
+        print("❌ Invalid phone number.")
+        return
+    existing = find_by_phone(phone)
+    if existing:
+        print(f"⚠️ Account with this number already exists: {existing}")
+        return
 
-    session_path = os.path.join(SESSIONS_DIR, phone)
+    session_path = os.path.join(TEMP_DIR, f"auth_{phone}")
 
     device = random_device()
     log.info(f"Auth device: {device['device_model']} / {device['system_version']}")
@@ -25,17 +33,19 @@ async def add_account():
     await client.connect()
 
     try:
-        sent = await client.send_code(phone)
-        log.info(f"[{phone}] Code sent")
+        sent = await client.send_code(f"+{phone}")
+        via = CODE_VIA.get(sent.type, str(sent.type))
+        log.info(f"[+{phone}] Code sent {via}")
+        print(f"📨 Code sent {via}")
     except Exception as e:
         log.error(f"[{phone}] Failed to send code: {e}")
         await client.disconnect()
         return
 
-    code = input("Enter the code from Telegram: ").strip()
+    code = "".join(c for c in input("Enter the code from Telegram: ") if c.isdigit())
 
     try:
-        await client.sign_in(phone, sent.phone_code_hash, code)
+        await client.sign_in(f"+{phone}", sent.phone_code_hash, code)
     except PhoneCodeInvalid:
         log.error("Invalid code")
         await client.disconnect()
@@ -54,14 +64,10 @@ async def add_account():
             return
 
     me = await client.get_me()
-    first = me.first_name or ""
-    last = me.last_name or ""
-    full_name = f"{first}{last}".strip()
 
     await client.disconnect()
 
-    phone_clean = phone.lstrip("+")
-    new_name = f"{phone_clean}_{full_name}" if full_name else phone_clean
+    new_name = build_session_name(phone, me.first_name, me.last_name)
     new_base = os.path.join(SESSIONS_DIR, new_name)
     os.rename(f"{session_path}.session", f"{new_base}.session")
     save_device(new_base, device)

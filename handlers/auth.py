@@ -1,16 +1,18 @@
 import os
-import glob
+import re
 import asyncio
+from datetime import datetime
 from pyrogram import Client, filters
 from pyrogram.types import Message, CallbackQuery
 from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PhoneCodeExpired, PasswordHashInvalid
 from core.bot import bot, owner_filter
-from core.config import API_ID, API_HASH, SESSIONS_DIR, OWNER_ID, DAILY_AUTH_LIMIT
+from core.config import API_ID, API_HASH, SESSIONS_DIR, TEMP_DIR, OWNER_ID, DAILY_AUTH_LIMIT
 from core.logger import get_logger
 from handlers.common import pending_auth, pending_note, CANCEL_MARKUP, set_backup_task, move_session_files
 from core.devices import random_device, save_device
 from core import store
 from services.security import apply_account_ttl
+from services.tg import CODE_VIA, normalize_phone, build_session_name, find_by_phone
 
 log = get_logger(__name__)
 
@@ -40,7 +42,12 @@ async def start_code_request(
     error_suffix: str = "",
     extra_state: dict | None = None,
 ) -> bool:
-    session_path = os.path.join(SESSIONS_DIR, phone)
+    phone = normalize_phone(phone)
+    if not phone:
+        await cleanup_pending(OWNER_ID)
+        await message.reply("❌ Invalid phone number.")
+        return False
+    session_path = os.path.join(TEMP_DIR, f"auth_{phone}")
 
     done_today = store.logins_today()
     if done_today >= DAILY_AUTH_LIMIT:
@@ -61,15 +68,18 @@ async def start_code_request(
             state.update(extra_state)
         pending_auth[OWNER_ID] = state
         await auth_client.connect()
-        sent = await auth_client.send_code(phone)
+        sent = await auth_client.send_code(f"+{phone}")
         pending_auth[OWNER_ID].update({
             "step": "code",
             "phone": phone,
             "hash": sent.phone_code_hash,
         })
-        await message.reply(success_text, reply_markup=CANCEL_MARKUP)
+        via = CODE_VIA.get(sent.type, str(sent.type))
+        log.info(f"[+{phone}] Code sent {via}, next: {sent.next_type}, timeout: {sent.timeout}")
+        await message.reply(f"{success_text}\n📨 Sent {via}", reply_markup=CANCEL_MARKUP)
         return True
     except Exception as e:
+        log.warning(f"[+{phone}] Send code failed: {e}")
         await cleanup_pending(OWNER_ID)
         await message.reply(f"❌ Error sending code: {e}{error_suffix}")
         return False
@@ -106,13 +116,17 @@ async def handle_auth_input(client: Client, message: Message):
     state = pending_auth[OWNER_ID]
 
     if state["step"] == "phone":
-        phone = message.text.strip()
-        phone_clean = phone.lstrip("+")
-        existing = glob.glob(os.path.join(SESSIONS_DIR, f"{phone_clean}*.session"))
-        if existing:
-            name = os.path.basename(existing[0]).replace(".session", "")
+        phone = normalize_phone(message.text)
+        if not phone:
+            await message.reply("❌ That doesn't look like a phone number. Send it with the country code:",
+                                reply_markup=CANCEL_MARKUP)
+            return
+        name = find_by_phone(phone)
+        if name:
+            hint = ("Re-login it from /list → Invalid." if name.endswith("_invalid")
+                    else "Archive or delete it first.")
             await message.reply(
-                f"⚠️ Account with this number already exists: `{name}`\n\nArchive or delete it first.",
+                f"⚠️ Account with this number already exists: `{name}`\n\n{hint}",
                 reply_markup=CANCEL_MARKUP,
             )
             return
@@ -124,11 +138,11 @@ async def handle_auth_input(client: Client, message: Message):
         )
 
     elif state["step"] == "code":
-        code = message.text.strip()
+        code = re.sub(r"\D", "", message.text)
         auth_client = state["client"]
 
         try:
-            await auth_client.sign_in(state["phone"], state["hash"], code)
+            await auth_client.sign_in(f"+{state['phone']}", state["hash"], code)
             await finish_auth(message, auth_client, state)
         except SessionPasswordNeeded:
             from pyrogram.raw.functions.account import GetPassword
@@ -160,9 +174,6 @@ async def handle_auth_input(client: Client, message: Message):
 async def finish_auth(message: Message, auth_client: Client, state: dict):
     from handlers.backup import schedule_backup_after_add
     me = await auth_client.get_me()
-    first = me.first_name or ""
-    last = me.last_name or ""
-    full_name = f"{first}{last}".strip()
 
     try:
         ttl_days = await apply_account_ttl(auth_client)
@@ -173,9 +184,18 @@ async def finish_auth(message: Message, auth_client: Client, state: dict):
     await auth_client.disconnect()
 
     old_base = state["session_path"]
-    phone = state["phone"]
-    phone_clean = phone.lstrip("+")
-    new_name = f"{phone_clean}_{full_name}" if full_name else phone_clean
+    reauth_source = state.get("reauth_source")
+    new_name = build_session_name(state["phone"], me.first_name, me.last_name)
+    if reauth_source:
+        old_name = os.path.basename(reauth_source).removesuffix("_invalid")
+        rest = old_name.split("_", 1)[1] if "_" in old_name else ""
+        candidate = f"{state['phone']}_{rest}" if rest else state["phone"]
+        if candidate != old_name:
+            store.rename_account(old_name, candidate)
+        new_name = candidate
+    if os.path.exists(os.path.join(SESSIONS_DIR, f"{new_name}.session")):
+        new_name = f"{new_name}_{datetime.now():%Y%m%d%H%M}"
+        log.warning(f"Session name taken, saving as {new_name}")
     new_base = os.path.join(SESSIONS_DIR, new_name)
     move_session_files(old_base, new_base)
 
@@ -183,7 +203,6 @@ async def finish_auth(message: Message, auth_client: Client, state: dict):
     if device:
         save_device(new_base, device)
 
-    reauth_source = state.get("reauth_source")
     if reauth_source:
         move_session_files(reauth_source, f"{reauth_source}_done")
         log.info(f"Reauth complete, marked as done: {reauth_source}")
