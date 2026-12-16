@@ -12,6 +12,7 @@ from core.state import read_state, write_state
 from core.store import init_db
 import handlers
 from handlers.backup import do_backup
+from handlers.unknown import set_bot_commands
 
 log = get_logger(__name__)
 
@@ -99,6 +100,7 @@ async def main():
     await bot.start()
     me = await bot.get_me()
     log.info(f"Bot started: @{me.username}")
+    await set_bot_commands()
     try:
         await scheduler()
     finally:
